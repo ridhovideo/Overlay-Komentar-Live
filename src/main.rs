@@ -14,6 +14,7 @@ mod shape;
 mod sources;
 mod tts;
 mod util;
+mod winfix;
 
 fn main() -> eframe::Result {
     // TLS memakai `ring` (murni Rust + C kecil): tidak butuh OpenSSL / CMake / NASM.

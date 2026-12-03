@@ -9,6 +9,7 @@ rust-version = "1.80"
 # GUI (OpenGL ringan, repaint hanya saat ada kejadian)
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "x11"] }
 global-hotkey = "0.6"
+raw-window-handle = "0.6"
 
 # Async runtime kecil + jaringan
 tokio = { version = "1", features = ["rt", "time", "sync", "macros", "net"] }

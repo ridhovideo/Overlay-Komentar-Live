@@ -189,6 +189,8 @@ pub struct App {
     /// Ukuran jendela terakhir yang terlihat + kapan berubah (untuk disimpan setelah tenang).
     win_size: Vec2,
     win_changed: Option<Instant>,
+    /// Perbaikan bingkai Windows (lihat `winfix`).
+    frameless: crate::winfix::Frameless,
 }
 
 fn apply_style(ctx: &egui::Context) {
@@ -248,6 +250,7 @@ impl App {
             save_pending: false,
             win_size: Vec2::ZERO,
             win_changed: None,
+            frameless: crate::winfix::Frameless::new(cc),
         }
     }
 
@@ -1203,6 +1206,7 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.frameless.ensure();
         self.first_frame(ctx);
         self.drain_events(ctx);
         self.handle_hotkeys(ctx);
