@@ -394,7 +394,13 @@ impl App {
         self.frames += 1;
         let monitor = ctx.input(|i| i.viewport().monitor_size);
         if let Some(m) = monitor {
-            let w = ctx.screen_rect().width();
+            let size = ctx.screen_rect().size();
+            let w = size.x;
+            // Layar kecil (mis. 1366×768): jangan biarkan jendela lebih tinggi dari layar.
+            let max_h = (m.y - 36.0 - 48.0).max(crate::config::MIN_WINDOW.1);
+            if size.y > max_h {
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(w, max_h)));
+            }
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(
                 (m.x - w - 24.0).max(0.0),
                 36.0,
@@ -542,7 +548,17 @@ impl App {
 
     // --------------------------------------------------------------- gambar UI
 
+    /// Seluruh area `ui` bisa dipakai menyeret jendela. Didaftarkan lebih dulu,
+    /// jadi tombol/kolom isian yang digambar sesudahnya tetap menang saat diklik.
+    fn drag_background(&self, ui: &mut Ui, ctx: &egui::Context, name: &str) {
+        let resp = ui.interact(ui.max_rect(), ui.id().with(name), Sense::drag());
+        if resp.drag_started() && !self.click_through {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+    }
+
     fn header_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        self.drag_background(ui, ctx, "header_drag");
         let mut changed = false;
         ui.horizontal(|ui| {
             let live = self.live_since.is_some();
@@ -719,6 +735,7 @@ impl App {
     }
 
     fn footer_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        self.drag_background(ui, ctx, "footer_drag");
         let left = match &self.notice {
             Some((t, _)) => t.clone(),
             None => format!("{} komentar", fmt_num(self.comment_count)),
