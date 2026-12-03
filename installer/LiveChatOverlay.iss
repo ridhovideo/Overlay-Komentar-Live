@@ -37,6 +37,7 @@ DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\{#AppExe}
+SetupIconFile=..\assets\icon.ico
 UninstallDisplayName={#AppName}
 CloseApplications=yes
 RestartApplications=no

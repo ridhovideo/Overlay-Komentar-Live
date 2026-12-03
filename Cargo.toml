@@ -32,6 +32,10 @@ fastrand = "2"
 ar-reshaper = "1.5"
 unicode-bidi = "0.3"
 
+[build-dependencies]
+# Menempel ikon + info versi ke .exe (hanya dipakai di Windows).
+winresource = "0.1"
+
 [profile.release]
 opt-level = 3
 lto = "fat"

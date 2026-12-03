@@ -30,6 +30,10 @@ fn main() -> eframe::Result {
         .with_resizable(true)
         .with_decorations(false)
         .with_transparent(true);
+    // Ikon jendela/taskbar (ikon di file .exe ditempel oleh build.rs).
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
+        viewport = viewport.with_icon(icon);
+    }
     if settings.always_on_top {
         viewport = viewport.with_always_on_top();
     }
