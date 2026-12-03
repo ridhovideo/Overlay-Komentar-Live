@@ -1,0 +1,43 @@
+//! Live Chat Overlay — TikTok / YouTube / Twitch + TTS semua bahasa + filter.
+//! 100% Rust: tanpa Electron, tanpa Chromium.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod config;
+mod events;
+mod fonts;
+mod hub;
+mod images;
+mod runtime;
+mod shape;
+mod sources;
+mod tts;
+mod util;
+
+fn main() -> eframe::Result {
+    // TLS memakai `ring` (murni Rust + C kecil): tidak butuh OpenSSL / CMake / NASM.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    let settings = config::Settings::load();
+    // `--demo`: komentar contoh multi-bahasa untuk mencoba tampilan, TTS, dan filter.
+    let demo = std::env::args().any(|a| a == "--demo");
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_title("Live Chat Overlay")
+        .with_inner_size([460.0, 780.0])
+        .with_min_inner_size([300.0, 260.0])
+        .with_decorations(false)
+        .with_transparent(true);
+    if settings.always_on_top {
+        viewport = viewport.with_always_on_top();
+    }
+    let options = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Live Chat Overlay",
+        options,
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, settings, demo)))),
+    )
+}

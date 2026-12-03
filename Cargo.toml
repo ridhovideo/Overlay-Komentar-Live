@@ -1,0 +1,38 @@
+[package]
+name = "live-chat-overlay"
+version = "4.0.0"
+edition = "2021"
+description = "Overlay chat LIVE (TikTok, YouTube, Twitch) + TTS semua bahasa + filter. 100% Rust, tanpa Electron/Chromium."
+rust-version = "1.80"
+
+[dependencies]
+# GUI (OpenGL ringan, repaint hanya saat ada kejadian)
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "x11"] }
+global-hotkey = "0.6"
+
+# Async runtime kecil + jaringan
+tokio = { version = "1", features = ["rt", "time", "sync", "macros", "net"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider", "gzip", "json"] }
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+# Protobuf TikTok (tanpa protoc) + gzip
+prost = "0.13"
+flate2 = "1"
+
+# Data, bahasa, audio, gambar
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+whatlang = "0.16"
+rodio = { version = "0.20", default-features = false, features = ["mp3"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+fastrand = "2"
+ar-reshaper = "1.5"
+unicode-bidi = "0.3"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
