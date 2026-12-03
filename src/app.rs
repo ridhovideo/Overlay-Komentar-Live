@@ -186,6 +186,9 @@ pub struct App {
     placed: bool,
     frames: u32,
     save_pending: bool,
+    /// Ukuran jendela terakhir yang terlihat + kapan berubah (untuk disimpan setelah tenang).
+    win_size: Vec2,
+    win_changed: Option<Instant>,
 }
 
 fn apply_style(ctx: &egui::Context) {
@@ -243,6 +246,8 @@ impl App {
             placed: false,
             frames: 0,
             save_pending: false,
+            win_size: Vec2::ZERO,
+            win_changed: None,
         }
     }
 
@@ -397,6 +402,98 @@ impl App {
             self.placed = true;
         } else {
             ctx.request_repaint();
+        }
+    }
+
+    /// Ubah ukuran jendela dari semua tepi dan sudut (jendela tanpa bingkai
+    /// tidak punya pegangan bawaan dari Windows, jadi dibuat manual di sini).
+    fn resize_edges(&self, ctx: &egui::Context) {
+        use egui::{CursorIcon, ResizeDirection as Dir};
+        const EDGE: f32 = 6.0; // lebar zona tepi
+        const CORNER: f32 = 18.0; // zona sudut lebih lega agar mudah dikenai
+
+        if self.click_through {
+            return;
+        }
+        let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else {
+            return;
+        };
+        let r = ctx.screen_rect();
+        let (dl, dr, dt, db) = (p.x - r.left(), r.right() - p.x, p.y - r.top(), r.bottom() - p.y);
+        if dl < 0.0 || dr < 0.0 || dt < 0.0 || db < 0.0 {
+            return;
+        }
+        let mut x = if dl < EDGE {
+            -1
+        } else if dr < EDGE {
+            1
+        } else {
+            0
+        };
+        let mut y = if dt < EDGE {
+            -1
+        } else if db < EDGE {
+            1
+        } else {
+            0
+        };
+        // Di dekat sudut, tepi diperlebar menjadi sudut.
+        if x == 0 && y != 0 {
+            if dl < CORNER {
+                x = -1;
+            } else if dr < CORNER {
+                x = 1;
+            }
+        } else if y == 0 && x != 0 {
+            if dt < CORNER {
+                y = -1;
+            } else if db < CORNER {
+                y = 1;
+            }
+        }
+        let (dir, icon) = match (x, y) {
+            (-1, -1) => (Dir::NorthWest, CursorIcon::ResizeNwSe),
+            (1, 1) => (Dir::SouthEast, CursorIcon::ResizeNwSe),
+            (1, -1) => (Dir::NorthEast, CursorIcon::ResizeNeSw),
+            (-1, 1) => (Dir::SouthWest, CursorIcon::ResizeNeSw),
+            (-1, 0) => (Dir::West, CursorIcon::ResizeHorizontal),
+            (1, 0) => (Dir::East, CursorIcon::ResizeHorizontal),
+            (0, -1) => (Dir::North, CursorIcon::ResizeVertical),
+            (0, 1) => (Dir::South, CursorIcon::ResizeVertical),
+            _ => return,
+        };
+        ctx.set_cursor_icon(icon);
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
+        }
+    }
+
+    /// Ingat ukuran jendela: disimpan setelah pengguna selesai menariknya.
+    fn track_window_size(&mut self, ctx: &egui::Context) {
+        let size = ctx.screen_rect().size();
+        // Saat di-minimize Windows melaporkan ukuran kecil/nol: jangan disimpan.
+        let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+        if minimized || size.x < crate::config::MIN_WINDOW.0 || size.y < crate::config::MIN_WINDOW.1
+        {
+            return;
+        }
+        if self.win_size == Vec2::ZERO {
+            self.win_size = size;
+            return;
+        }
+        if (size - self.win_size).abs().max_elem() > 0.5 {
+            self.win_size = size;
+            self.win_changed = Some(Instant::now());
+        }
+        if let Some(t) = self.win_changed {
+            let settle = Duration::from_millis(600);
+            if t.elapsed() >= settle && !ctx.input(|i| i.pointer.any_down()) {
+                self.win_changed = None;
+                self.settings.window_size = [size.x, size.y];
+                self.settings.save();
+            } else {
+                ctx.request_repaint_after(settle);
+            }
         }
     }
 
@@ -1092,6 +1189,8 @@ impl eframe::App for App {
         self.first_frame(ctx);
         self.drain_events(ctx);
         self.handle_hotkeys(ctx);
+        self.resize_edges(ctx);
+        self.track_window_size(ctx);
 
         // Latar bulat semi-transparan (opasitas diatur di pengaturan).
         let screen = ctx.screen_rect();

@@ -24,8 +24,9 @@ fn main() -> eframe::Result {
     let demo = std::env::args().any(|a| a == "--demo");
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title("Live Chat Overlay")
-        .with_inner_size([460.0, 780.0])
-        .with_min_inner_size([300.0, 260.0])
+        .with_inner_size(settings.window_size)
+        .with_min_inner_size([config::MIN_WINDOW.0, config::MIN_WINDOW.1])
+        .with_resizable(true)
         .with_decorations(false)
         .with_transparent(true);
     if settings.always_on_top {

@@ -123,6 +123,8 @@ pub struct Settings {
     pub always_on_top: bool,
     pub show_avatars: bool,
     pub max_entries: usize,
+    /// Ukuran jendela terakhir (lebar, tinggi) — diingat saat dibuka lagi.
+    pub window_size: [f32; 2],
     /// Kunci API sign server Euler Stream (opsional, untuk TikTok).
     pub euler_api_key: String,
     /// Alamat sign server TikTok (ubah bila memakai server sendiri).
@@ -139,6 +141,7 @@ impl Default for Settings {
             always_on_top: true,
             show_avatars: true,
             max_entries: 60,
+            window_size: [DEFAULT_WINDOW.0, DEFAULT_WINDOW.1],
             euler_api_key: String::new(),
             sign_api_url: "https://api.eulerstream.com".into(),
             tts: TtsSettings::default(),
@@ -147,12 +150,29 @@ impl Default for Settings {
     }
 }
 
+/// Ukuran jendela bawaan & batas terkecil yang boleh dipakai.
+pub const DEFAULT_WINDOW: (f32, f32) = (460.0, 780.0);
+pub const MIN_WINDOW: (f32, f32) = (180.0, 110.0);
+
+/// Lokasi config.json:
+/// 1. Mode portabel — bila sudah ada `config.json` di samping .exe, pakai itu.
+/// 2. Terpasang (installer) — `%APPDATA%\LiveChatOverlay\config.json`,
+///    folder yang pasti bisa ditulis dan tetap ada saat aplikasi di-update.
 pub fn config_path() -> PathBuf {
-    let dir = std::env::current_exe()
+    let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
         .unwrap_or_else(|| PathBuf::from("."));
-    dir.join("config.json")
+    let portable = exe_dir.join("config.json");
+    if portable.exists() {
+        return portable;
+    }
+    match std::env::var_os("APPDATA") {
+        Some(appdata) => PathBuf::from(appdata)
+            .join("LiveChatOverlay")
+            .join("config.json"),
+        None => portable,
+    }
 }
 
 impl Settings {
@@ -167,7 +187,11 @@ impl Settings {
 
     pub fn save(&self) {
         if let Ok(json) = serde_json::to_vec_pretty(self) {
-            let _ = std::fs::write(config_path(), json);
+            let path = config_path();
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(path, json);
         }
     }
 
@@ -176,6 +200,10 @@ impl Settings {
         self.font_size = self.font_size.clamp(10.0, 40.0);
         self.opacity = self.opacity.clamp(0.2, 1.0);
         self.max_entries = self.max_entries.clamp(10, 300);
+        self.window_size = [
+            self.window_size[0].clamp(MIN_WINDOW.0, 4000.0),
+            self.window_size[1].clamp(MIN_WINDOW.1, 4000.0),
+        ];
         self.tts.volume = self.tts.volume.clamp(0.0, 1.0);
         self.tts.max_chars = self.tts.max_chars.clamp(20, 400);
         self.tts.queue_max = self.tts.queue_max.clamp(1, 100);
