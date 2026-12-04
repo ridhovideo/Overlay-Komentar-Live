@@ -14,7 +14,7 @@ use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::config::{parse_codes, FilterAction, Settings, Shared};
+use crate::config::{parse_codes, FilterAction, Settings, Shared, TtsEngine};
 use crate::events::*;
 use crate::fonts::FontManager;
 use crate::runtime;
@@ -188,6 +188,7 @@ pub struct App {
     save_pending: bool,
     /// Ukuran jendela terakhir yang terlihat + kapan berubah (untuk disimpan setelah tenang).
     win_size: Vec2,
+    win_pos: Vec2,
     win_changed: Option<Instant>,
     /// Perbaikan bingkai Windows (lihat `winfix`).
     frameless: crate::winfix::Frameless,
@@ -249,6 +250,7 @@ impl App {
             frames: 0,
             save_pending: false,
             win_size: Vec2::ZERO,
+            win_pos: Vec2::ZERO,
             win_changed: None,
             frameless: crate::winfix::Frameless::new(cc),
         }
@@ -394,6 +396,11 @@ impl App {
         if self.placed || self.frames > 8 {
             return;
         }
+        // Posisi tersimpan sudah dipakai saat jendela dibuat (lihat main.rs).
+        if self.settings.window_pos.is_some() {
+            self.placed = true;
+            return;
+        }
         self.frames += 1;
         let monitor = ctx.input(|i| i.viewport().monitor_size);
         if let Some(m) = monitor {
@@ -477,33 +484,47 @@ impl App {
         }
     }
 
-    /// Ingat ukuran jendela: disimpan setelah pengguna selesai menariknya.
+    /// Ingat ukuran & posisi jendela: disimpan setelah pengguna selesai menggeser/menariknya.
     fn track_window_size(&mut self, ctx: &egui::Context) {
         let size = ctx.screen_rect().size();
-        // Saat di-minimize Windows melaporkan ukuran kecil/nol: jangan disimpan.
-        let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+        // Saat di-minimize Windows melaporkan ukuran/posisi palsu: jangan disimpan.
+        let (minimized, outer) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.minimized == Some(true), v.outer_rect)
+        });
         if minimized || size.x < crate::config::MIN_WINDOW.0 || size.y < crate::config::MIN_WINDOW.1
         {
             return;
         }
+        let pos = outer.map(|r| r.min.to_vec2()).unwrap_or(Vec2::ZERO);
         if self.win_size == Vec2::ZERO {
             self.win_size = size;
+            self.win_pos = pos;
             return;
         }
-        if (size - self.win_size).abs().max_elem() > 0.5 {
+        if (size - self.win_size).abs().max_elem() > 0.5 || (pos - self.win_pos).abs().max_elem() > 0.5
+        {
             self.win_size = size;
+            self.win_pos = pos;
             self.win_changed = Some(Instant::now());
         }
         if let Some(t) = self.win_changed {
             let settle = Duration::from_millis(600);
             if t.elapsed() >= settle && !ctx.input(|i| i.pointer.any_down()) {
                 self.win_changed = None;
-                self.settings.window_size = [size.x, size.y];
-                self.settings.save();
+                self.save_window(size, outer.is_some().then_some(pos));
             } else {
                 ctx.request_repaint_after(settle);
             }
         }
+    }
+
+    fn save_window(&mut self, size: Vec2, pos: Option<Vec2>) {
+        self.settings.window_size = [size.x, size.y];
+        if let Some(p) = pos {
+            self.settings.window_pos = Some([p.x, p.y]);
+        }
+        self.settings.save();
     }
 
     fn handle_hotkeys(&mut self, ctx: &egui::Context) {
@@ -563,6 +584,8 @@ impl App {
     fn header_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         self.drag_background(ui, ctx, "header_drag");
         let mut changed = false;
+        // Panel sempit: label dipersingkat supaya tombol tidak menimpa judul.
+        let narrow = ui.available_width() < 330.0;
         ui.horizontal(|ui| {
             let live = self.live_since.is_some();
             let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
@@ -572,11 +595,15 @@ impl App {
                 Color32::from_gray(110)
             };
             ui.painter().circle_filled(rect.center(), 4.5, dot);
-            let text = match self.live_since {
-                Some(t) => format!("LIVE  {}", fmt_duration(t.elapsed())),
-                None => "Belum LIVE".to_string(),
+            let text = match (self.live_since, narrow) {
+                (Some(t), false) => format!("LIVE  {}", fmt_duration(t.elapsed())),
+                (Some(_), true) => "LIVE".to_string(),
+                (None, false) => "Belum LIVE".to_string(),
+                (None, true) => String::new(),
             };
-            ui.label(RichText::new(text).strong().size(13.0));
+            if !text.is_empty() {
+                ui.label(RichText::new(text).strong().size(13.0));
+            }
 
             if self.click_through {
                 ui.label(
@@ -594,10 +621,10 @@ impl App {
                 if header_button(ui, "–", Color32::from_white_alpha(18)).clicked() {
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
                 }
-                let set_label = if self.view == View::Settings {
-                    "Tutup"
-                } else {
-                    "Atur"
+                let set_label = match (self.view == View::Settings, narrow) {
+                    (true, _) => "Tutup",
+                    (false, true) => "⚙",
+                    (false, false) => "Atur",
                 };
                 if header_button(ui, set_label, Color32::from_white_alpha(18)).clicked() {
                     self.view = if self.view == View::Settings {
@@ -606,13 +633,38 @@ impl App {
                         View::Settings
                     };
                 }
-                let (tts_label, tts_fill) = if self.settings.tts.enabled {
-                    ("TTS aktif", Color32::from_rgb(30, 110, 70))
-                } else {
-                    ("TTS mati", Color32::from_white_alpha(18))
+                let (tts_label, tts_fill) = match (self.settings.tts.enabled, narrow) {
+                    (true, false) => ("TTS aktif", Color32::from_rgb(30, 110, 70)),
+                    (true, true) => ("TTS", Color32::from_rgb(30, 110, 70)),
+                    (false, false) => ("TTS mati", Color32::from_white_alpha(18)),
+                    (false, true) => ("TTS ✕", Color32::from_white_alpha(18)),
                 };
                 if header_button(ui, tts_label, tts_fill).clicked() {
                     self.settings.tts.enabled = !self.settings.tts.enabled;
+                    changed = true;
+                }
+                // Ganti bahasa suara dengan satu klik: Otomatis -> ID -> EN -> MS -> Otomatis.
+                let (lang_label, lang_tip) = if self.settings.tts.auto_detect {
+                    ("Auto".to_string(), "Bahasa suara: otomatis (klik untuk ganti)".to_string())
+                } else {
+                    let code = self.settings.tts.default_lang.to_uppercase();
+                    let tip = format!("Bahasa suara: {} (klik untuk ganti)", lang::lang_name(&self.settings.tts.default_lang));
+                    (code, tip)
+                };
+                if header_button(ui, &lang_label, Color32::from_white_alpha(18))
+                    .on_hover_text(lang_tip)
+                    .clicked()
+                {
+                    let t = &mut self.settings.tts;
+                    match (t.auto_detect, t.default_lang.as_str()) {
+                        (true, _) => {
+                            t.auto_detect = false;
+                            t.default_lang = "id".into();
+                        }
+                        (false, "id") => t.default_lang = "en".into(),
+                        (false, "en") => t.default_lang = "ms".into(),
+                        _ => t.auto_detect = true,
+                    }
                     changed = true;
                 }
                 // Sisa ruang = area seret jendela.
@@ -676,9 +728,13 @@ impl App {
             self.setup_open = !self.setup_open;
         }
 
-        // Sumber yang terhubung + statistik
+        // Sumber yang terhubung + statistik. Dibungkus (wrapped) agar saat panel dikecilkan,
+        // penonton/like turun ke baris berikutnya dan tidak menabrak elemen lain.
         for s in &self.sources {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui.small_button("×").on_hover_text("Putuskan").clicked() {
+                    disconnect = Some(s.info.id.clone());
+                }
                 let [r, g, b] = s.info.platform.color();
                 let color = Color32::from_rgb(r, g, b);
                 ui.label(
@@ -702,11 +758,6 @@ impl App {
                             .color(Color32::from_white_alpha(140)),
                     );
                 }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.small_button("×").on_hover_text("Putuskan").clicked() {
-                        disconnect = Some(s.info.id.clone());
-                    }
-                });
             });
         }
         if let Some(id) = disconnect {
@@ -795,6 +846,8 @@ impl App {
         } = self;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
+            // Seret mouse = blok teks (bukan menggulung); roda mouse tetap menggulung.
+            .drag_to_scroll(false)
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
@@ -918,7 +971,72 @@ impl App {
             )
             .changed();
         ui.label(
-            RichText::new("Suara: Google (online). Mendukung puluhan bahasa; bahasa tiap komentar dikenali otomatis.")
+            RichText::new("Pilih mesin suara dan bahasa yang dibacakan. Komentar tetap tampil apa adanya.")
+                .size(11.5)
+                .color(Color32::from_white_alpha(130)),
+        );
+
+        // --- Mesin suara
+        ui.horizontal(|ui| {
+            ui.label("Mesin suara:");
+            egui::ComboBox::from_id_salt("tts_engine")
+                .selected_text(match s.engine {
+                    TtsEngine::Google => "Google (semua bahasa)",
+                    TtsEngine::TtsFree => "Google Standard (id / ms / en)",
+                })
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    changed |= ui
+                        .selectable_value(&mut s.engine, TtsEngine::Google, "Google (semua bahasa)")
+                        .changed();
+                    changed |= ui
+                        .selectable_value(
+                            &mut s.engine,
+                            TtsEngine::TtsFree,
+                            "Google Standard (id / ms / en)",
+                        )
+                        .changed();
+                });
+        });
+        if s.engine == TtsEngine::TtsFree {
+            ui.horizontal(|ui| {
+                ui.label("Varian suara:");
+                for v in ["A", "B", "C", "D"] {
+                    if ui
+                        .selectable_label(s.voice_variant == v, format!("Standard-{v}"))
+                        .clicked()
+                    {
+                        s.voice_variant = v.to_string();
+                        changed = true;
+                    }
+                }
+            });
+            ui.label(
+                RichText::new("Memakai layanan ttsfree.com (tanpa akun, tidak resmi). Hanya untuk Indonesia, Melayu, dan Inggris — bahasa lain & saat gagal otomatis memakai Google. Untuk pemakaian berat, Google lebih stabil.")
+                    .size(11.5)
+                    .color(Color32::from_white_alpha(130)),
+            );
+        }
+
+        // --- Bahasa: pilih cepat
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Bahasa suara:");
+            let auto = s.auto_detect;
+            if ui.selectable_label(auto, "Otomatis").clicked() {
+                s.auto_detect = true;
+                changed = true;
+            }
+            for (code, name) in [("id", "Indonesia"), ("en", "Inggris"), ("ms", "Melayu")] {
+                let on = !auto && s.default_lang == code;
+                if ui.selectable_label(on, name).clicked() {
+                    s.auto_detect = false;
+                    s.default_lang = code.to_string();
+                    changed = true;
+                }
+            }
+        });
+        ui.label(
+            RichText::new("Otomatis = bahasa tiap komentar dikenali sendiri. Pilih satu bahasa = semua komentar dibacakan dengan suara itu.")
                 .size(11.5)
                 .color(Color32::from_white_alpha(130)),
         );
@@ -959,7 +1077,7 @@ impl App {
                 });
         });
         ui.label(
-            RichText::new("Bahasa utama dipakai untuk komentar pendek/ambigu (mis. \"wkwk\"), atau untuk semua komentar bila deteksi dimatikan. Pilih Melayu (ms) untuk suara Melayu.")
+            RichText::new("Bahasa utama dipakai untuk komentar pendek/ambigu (mis. \"wkwk\"), atau untuk semua komentar bila deteksi dimatikan.")
                 .size(11.5)
                 .color(Color32::from_white_alpha(130)),
         );
@@ -1339,7 +1457,13 @@ fn parts_ui(ui: &mut Ui, parts: &[Part], images: &mut Images, fs: f32, show_imag
         for p in parts {
             match p {
                 Part::Text(t) => {
-                    ui.label(RichText::new(t).size(fs).color(Color32::from_gray(238)));
+                    // Bisa diblok dengan mouse lalu Ctrl+C untuk menyalin.
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(t).size(fs).color(Color32::from_gray(238)),
+                        )
+                        .selectable(true),
+                    );
                 }
                 Part::Image { url, alt } => {
                     let tex = if show_images { images.get(url) } else { None };
@@ -1392,11 +1516,14 @@ fn chat_ui(ui: &mut Ui, m: &ChatMsg, images: &mut Images, st: &Settings) {
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
                         let name = m.user.display_name();
-                        ui.label(
-                            RichText::new(name)
-                                .strong()
-                                .size(st.font_size * 0.82)
-                                .color(name_color(name)),
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(name)
+                                    .strong()
+                                    .size(st.font_size * 0.82)
+                                    .color(name_color(name)),
+                            )
+                            .selectable(true),
                         );
                         if !m.user.username.is_empty() && m.user.username != m.user.nickname {
                             ui.label(

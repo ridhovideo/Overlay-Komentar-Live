@@ -218,6 +218,9 @@ fn edge_trim(token: &str) -> &str {
     token.trim_matches(|c: char| !c.is_alphanumeric())
 }
 
+/// Kata terlarang yang lebih pendek dari ini hanya cocok sebagai kata utuh.
+const MIN_SUBSTRING_LEN: usize = 4;
+
 struct WordSet {
     /// (kata asli huruf kecil, bentuk pintar)
     items: Vec<(String, String)>,
@@ -243,6 +246,9 @@ impl WordSet {
     }
 
     /// Cek satu token (satu kata). Mengembalikan kata terlarang yang cocok.
+    ///
+    /// Kata terlarang yang pendek (< 4 huruf) hanya cocok bila SATU KATA PENUH,
+    /// supaya "eek" tidak ikut memblokir "sekali", "cek", atau "week".
     fn find_in_token(&self, token: &str, whole: bool, smart: bool) -> Option<String> {
         let plain = token.to_lowercase();
         let plain_trim = edge_trim(&plain);
@@ -255,15 +261,20 @@ impl WordSet {
             if word.contains(' ') {
                 continue; // frasa ditangani terpisah
             }
-            let hit_plain = if whole {
+            let exact = whole
+                || word.chars().count() < MIN_SUBSTRING_LEN
+                || word_sm.chars().count() < MIN_SUBSTRING_LEN;
+            let hit_plain = if exact {
                 plain_trim == word
             } else {
                 plain.contains(word.as_str())
             };
             let hit_smart = smart
                 && !sm.is_empty()
-                && if whole {
-                    sm == *word_sm
+                && if exact {
+                    // Token yang lebih pendek dari kata aslinya tidak dianggap sama
+                    // ("ek" bukan "eek").
+                    sm == *word_sm && plain_trim.chars().count() >= word.chars().count()
                 } else {
                     sm.contains(word_sm.as_str())
                 };
@@ -297,17 +308,34 @@ impl WordSet {
     }
 
     /// Huruf yang dipisah spasi/tanda baca, mis. "a n j i n g".
+    /// Hanya deretan token berhuruf tunggal yang digabung — kata-kata biasa
+    /// ("bab ini") tidak disambung.
     fn spaced_hit(&self, text: &str, whole: bool, smart: bool) -> Option<String> {
         if !smart || whole {
             return None;
         }
-        let squashed = smart_form(text);
-        for (word, word_sm) in &self.items {
-            if !word.contains(' ')
-                && word_sm.chars().count() >= 4
-                && squashed.contains(word_sm.as_str())
-            {
-                return Some(word.clone());
+        let mut runs: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        for token in text.split(' ') {
+            let t = edge_trim(token);
+            if t.chars().count() == 1 {
+                cur.push_str(t);
+            } else if !cur.is_empty() {
+                runs.push(std::mem::take(&mut cur));
+            }
+        }
+        if !cur.is_empty() {
+            runs.push(cur);
+        }
+        for run in runs.iter().filter(|r| r.chars().count() >= 3) {
+            let squashed = smart_form(run);
+            for (word, word_sm) in &self.items {
+                if !word.contains(' ')
+                    && word_sm.chars().count() >= MIN_SUBSTRING_LEN
+                    && squashed.contains(word_sm.as_str())
+                {
+                    return Some(word.clone());
+                }
             }
         }
         None
@@ -403,6 +431,33 @@ mod tests {
             evaluate("dasar 4nj1ng", &t, &f),
             Verdict::Speak(_)
         ));
+    }
+
+    #[test]
+    fn short_and_spaced_words_do_not_overblock() {
+        // Daftar kata dari pengguna: kata pendek ("eek") dulu memblokir hampir semua komentar.
+        let (t, f) = cfg("Bokep\nNgentot\nanjing\nbabi\ntaek\neek\nkentut\nbodoh\ntolol");
+        for ok in [
+            "sekali lagi ya",
+            "cek barang dong",
+            "bab ini seru",
+            "week end",
+            "bebek goreng",
+            "mata ekonomi",
+            "halo kak salam kenal",
+        ] {
+            assert!(
+                matches!(evaluate(ok, &t, &f), Verdict::Speak(_)),
+                "harusnya dibaca: {ok}"
+            );
+        }
+        // Yang memang terlarang tetap tertangkap.
+        for bad in ["eek banget", "dasar babi", "a n j i n g", "4nj1ng", "t.o.l.o.l"] {
+            assert!(
+                matches!(evaluate(bad, &t, &f), Verdict::Filtered(_)),
+                "harusnya difilter: {bad}"
+            );
+        }
     }
 
     #[test]

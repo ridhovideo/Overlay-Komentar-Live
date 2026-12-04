@@ -32,10 +32,24 @@ impl Default for PlatformToggles {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Default)]
+pub enum TtsEngine {
+    /// Google Translate TTS: ringan, puluhan bahasa, stabil.
+    #[default]
+    Google,
+    /// Suara Google "Standard" lewat ttsfree.com (Indonesia, Melayu, Inggris).
+    /// Bahasa lain / bila gagal otomatis memakai Google.
+    TtsFree,
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default)]
 pub struct TtsSettings {
     pub enabled: bool,
+    /// Mesin suara yang dipakai.
+    pub engine: TtsEngine,
+    /// Varian suara "Standard" untuk mesin TtsFree: "A".."D".
+    pub voice_variant: String,
     /// Deteksi bahasa tiap komentar (semua bahasa). Bila mati, selalu pakai bahasa utama.
     pub auto_detect: bool,
     /// Kode bahasa utama/cadangan, mis. "id", "ms", "en". Suara selalu dari Google.
@@ -60,6 +74,8 @@ impl Default for TtsSettings {
     fn default() -> Self {
         Self {
             enabled: true,
+            engine: TtsEngine::default(),
+            voice_variant: "A".into(),
             auto_detect: true,
             default_lang: "id".into(),
             detect_langs: String::new(),
@@ -125,6 +141,8 @@ pub struct Settings {
     pub max_entries: usize,
     /// Ukuran jendela terakhir (lebar, tinggi) — diingat saat dibuka lagi.
     pub window_size: [f32; 2],
+    /// Posisi jendela terakhir (kiri-atas, dalam titik layar). `None` = pakai posisi bawaan.
+    pub window_pos: Option<[f32; 2]>,
     /// Kunci API sign server Euler Stream (opsional, untuk TikTok).
     pub euler_api_key: String,
     /// Alamat sign server TikTok (ubah bila memakai server sendiri).
@@ -142,6 +160,7 @@ impl Default for Settings {
             show_avatars: true,
             max_entries: 60,
             window_size: [DEFAULT_WINDOW.0, DEFAULT_WINDOW.1],
+            window_pos: None,
             euler_api_key: String::new(),
             sign_api_url: "https://api.eulerstream.com".into(),
             tts: TtsSettings::default(),
@@ -204,9 +223,19 @@ impl Settings {
             self.window_size[0].clamp(MIN_WINDOW.0, 4000.0),
             self.window_size[1].clamp(MIN_WINDOW.1, 4000.0),
         ];
+        // Posisi yang tidak masuk akal (NaN / jauh di luar layar) dibuang.
+        if let Some([x, y]) = self.window_pos {
+            if !x.is_finite() || !y.is_finite() || x.abs() > 20_000.0 || y.abs() > 20_000.0 {
+                self.window_pos = None;
+            }
+        }
         self.tts.volume = self.tts.volume.clamp(0.0, 1.0);
         self.tts.max_chars = self.tts.max_chars.clamp(20, 400);
         self.tts.queue_max = self.tts.queue_max.clamp(1, 100);
+        self.tts.voice_variant = match self.tts.voice_variant.trim().to_uppercase().as_str() {
+            v @ ("A" | "B" | "C" | "D") => v.to_string(),
+            _ => "A".to_string(),
+        };
         if self.tts.default_lang.trim().is_empty() {
             self.tts.default_lang = "id".into();
         }

@@ -30,6 +30,10 @@ fn main() -> eframe::Result {
         .with_resizable(true)
         .with_decorations(false)
         .with_transparent(true);
+    // Posisi terakhir diingat; bila belum ada, `App::first_frame` menaruhnya di kanan atas.
+    if let Some(pos) = settings.window_pos {
+        viewport = viewport.with_position(pos);
+    }
     // Ikon jendela/taskbar (ikon di file .exe ditempel oleh build.rs).
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
         viewport = viewport.with_icon(icon);

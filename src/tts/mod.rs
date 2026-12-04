@@ -1,8 +1,9 @@
-//! Mesin TTS: antrean ucapan, sintesis suara Google dan pemutar audio.
+//! Mesin TTS: antrean ucapan, sintesis suara (Google / ttsfree) dan pemutar audio.
 
 pub mod filter;
 pub mod google;
 pub mod lang;
+pub mod ttsfree;
 
 use std::collections::VecDeque;
 use std::io::Cursor;
@@ -12,7 +13,7 @@ use std::time::Duration;
 
 use tokio::sync::Notify;
 
-use crate::config::{Shared, TtsSettings};
+use crate::config::{Shared, TtsEngine, TtsSettings};
 use crate::hub::Hub;
 
 pub struct SpeakJob {
@@ -216,9 +217,21 @@ pub async fn run_worker(hub: Arc<Hub>, audio: AudioHandle) {
 
 async fn synthesize(
     hub: &Hub,
-    _tts: &TtsSettings,
+    tts: &TtsSettings,
     job: &SpeakJob,
 ) -> Result<(Vec<Vec<u8>>, String), String> {
+    // Suara Google "Standard" via ttsfree (id/ms/en). Bahasa lain, atau bila gagal,
+    // otomatis memakai Google Translate TTS.
+    let mut fallback_note = String::new();
+    if tts.engine == TtsEngine::TtsFree && ttsfree::supports(&job.lang) {
+        match ttsfree::synth(&hub.http, &job.text, &job.lang, &tts.voice_variant).await {
+            Ok(clip) => {
+                let label = format!("ttsfree · {} · Standard-{}", job.lang, tts.voice_variant);
+                return Ok((vec![clip], label));
+            }
+            Err(e) => fallback_note = format!(" (ttsfree gagal: {e})"),
+        }
+    }
     let clips = google::synth(&hub.http, &job.text, &job.lang).await?;
-    Ok((clips, format!("Google · {}", job.lang)))
+    Ok((clips, format!("Google · {}{fallback_note}", job.lang)))
 }
